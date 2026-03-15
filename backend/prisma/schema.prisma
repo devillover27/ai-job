@@ -1,0 +1,160 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id            String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  email         String          @unique
+  passwordHash  String?
+  fullName      String
+  role          Role            @default(SEEKER)
+  avatarUrl     String?
+  googleId      String?         @unique
+  emailVerified Boolean         @default(false)
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @default(now()) @updatedAt
+
+  resumes           Resume[]
+  applications      Application[]
+  atsResults        AtsResult[]
+  recommendations   Recommendation[]
+  seekerProfile     SeekerProfile?
+  employerProfile   EmployerProfile?
+}
+
+enum Role { 
+  SEEKER 
+  EMPLOYER 
+}
+
+model SeekerProfile {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId            String   @unique @db.Uuid
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  headline          String?   @db.VarChar(255)
+  summary           String?
+  location          String?   @db.VarChar(255)
+  preferredLocation String?   @db.VarChar(255)
+  experienceYears   Int?
+  skills            String[]
+  education         Json?
+  experience        Json?
+  linkedinUrl       String?
+  githubUrl         String?
+  portfolioUrl      String?
+}
+
+model Resume {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId            String   @db.Uuid
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  filePath          String
+  originalFilename  String
+  parsedSkills      String[]
+  parsedExperience  Json?
+  parsedEducation   Json?
+  parsedKeywords    String[]
+  embeddingVector   String?
+  isPrimary         Boolean  @default(false)
+  createdAt         DateTime @default(now())
+
+  applications      Application[]
+  atsResults        AtsResult[]
+}
+
+model Job {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  externalId        String?  @unique
+  source            String?  @db.VarChar(50)
+  title             String   @db.VarChar(255)
+  company           String   @db.VarChar(255)
+  location          String?  @db.VarChar(255)
+  isRemote          Boolean  @default(false)
+  jobType           String?  @db.VarChar(50)
+  salaryMin         Int?
+  salaryMax         Int?
+  salaryCurrency    String?  @db.VarChar(10) @default("INR")
+  description       String
+  requiredSkills    String[]
+  experienceRequired String? @db.VarChar(100)
+  applyUrl          String?
+  embeddingVector   String?
+  postedAt          DateTime?
+  fetchedAt         DateTime @default(now())
+  expiresAt         DateTime?
+
+  applications      Application[]
+  atsResults        AtsResult[]
+  recommendations   Recommendation[]
+}
+
+model Application {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId            String   @db.Uuid
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  jobId             String   @db.Uuid
+  job               Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  resumeId          String   @db.Uuid
+  resume            Resume   @relation(fields: [resumeId], references: [id], onDelete: Cascade)
+  status            AppStatus @default(APPLIED)
+  atsScore          Decimal? @db.Decimal(5, 2)
+  matchScore        Decimal? @db.Decimal(5, 2)
+  coverLetter       String?
+  appliedAt         DateTime @default(now())
+  updatedAt         DateTime @default(now()) @updatedAt
+}
+
+enum AppStatus {
+  APPLIED
+  VIEWED
+  SHORTLISTED
+  REJECTED
+  HIRED
+}
+
+model AtsResult {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId            String   @db.Uuid
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  resumeId          String   @db.Uuid
+  resume            Resume   @relation(fields: [resumeId], references: [id], onDelete: Cascade)
+  jobId             String?  @db.Uuid
+  job               Job?     @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  jdText            String
+  overallScore      Decimal? @db.Decimal(5, 2)
+  keywordScore      Decimal? @db.Decimal(5, 2)
+  skillScore        Decimal? @db.Decimal(5, 2)
+  experienceScore   Decimal? @db.Decimal(5, 2)
+  formatScore       Decimal? @db.Decimal(5, 2)
+  missingKeywords   String[]
+  suggestions       Json?
+  createdAt         DateTime @default(now())
+}
+
+model Recommendation {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId            String   @db.Uuid
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  jobId             String   @db.Uuid
+  job               Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  matchScore        Decimal? @db.Decimal(5, 2)
+  skillOverlap      String[]
+  generatedAt       DateTime @default(now())
+}
+
+model EmployerProfile {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId            String   @unique @db.Uuid
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  companyName       String   @db.VarChar(255)
+  companySize       String?  @db.VarChar(50)
+  industry          String?  @db.VarChar(100)
+  website           String?
+  description       String?
+  logoUrl           String?
+}

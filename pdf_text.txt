@@ -1,0 +1,801 @@
+AI JOB PLATFORM  
+Full-Stack System Design Document  
+For Developers & Engineering Teams  
+Stack: React · Node.js · PostgreSQL · Python AI · Free APIs Only  
+Version 1.0  ·  March 2026  
+  Table of Contents  
+1.  Project Overview & Goals  
+2.  Free Technology Stack  
+3.  PostgreSQL Database Schema  
+4.  System Architecture  
+5.  Backend API Endpoints  
+6.  AI / Python Microservice Design  
+7.  Frontend Pages & Components  
+8.  Authentication Flow  
+9.  Job Aggregation Pipeline  
+10.  Free APIs & Where to Get Keys  
+11.  Developer Setup & Environment  
+12.  Deployment (Free Hosting)  
+13.  AI Prompts for Features  
+14.  Folder Structure  
+  1. Project Overview & Goals  
+This document is a complete engineering blueprint for building an AI -powered job matching platform. 
+Every tool, API, and service used is either open -source or free -tier. The platform serves two user types: 
+Job Seekers and Employers.  
+Core User Stories  
+• Job Seeker uploads their resume → AI parses it → system recommends matching jobs with a % 
+score  
+• Job Seeker enters job description → ATS scorer returns a score + improvement suggestions  
+• Employer posts a job → AI ranks all applicants by resume -to-JD match score  
+• System auto -fetches jobs from external APIs and displays them with smart filters  
+Design Principles  
+• 100% free stack — no paid API or service is required to run this project  
+• PostgreSQL as the single source of truth — all data including AI results stored in Postgres  
+• AI runs as a separate Python microservice — Node.js calls it over HTTP (FastAPI)  
+• Modular — each feature (ATS, recommender, parser) is an independent service endpoint  
+  2. Free Technology Stack  
+Layer  Technology  Why Free  License  
+Frontend  React 18 + Vite  MIT open -source  MIT 
+Styling  Tailwind CSS  MIT open -source  MIT 
+State  Zustand  Lightweight, MIT  MIT 
+HTTP client  Axios  MIT open -source  MIT 
+Backend  Node.js + Express  MIT open -source  MIT 
+Database  PostgreSQL 16  PostgreSQL License  Free  
+ORM  Prisma ORM  Free tier, Apache 2  Apache 2  
+Auth  JWT + Passport.js  MIT open -source  MIT 
+File upload  Multer (local disk)  MIT — no cloud needed  MIT 
+AI / NLP  Python 3 + FastAPI  MIT open -source  MIT 
+Resume parse  spaCy + PyMuPDF  MIT / AGPL  Free  
+ML / vectors  sentence -transformers  Apache 2  Apache 2  
+Similarity  scikit -learn  BSD License  Free  
+Job APIs  JSearch RapidAPI  500 req/month free  Free tier  
+Job APIs  Adzuna API  250 req/day free  Free tier  
+Job APIs  Remotive API  Unlimited, no key  Free  
+Email  Nodemailer + Gmail  No cost, SMTP  Free  
+Dev DB host  Supabase (free)  500 MB free forever  Free  
+Deployment  Render.com  Free tier available  Free  
+Frontend host  Vercel  Free hobby plan  Free  
+  3. PostgreSQL Database Schema  
+Use Prisma ORM to manage migrations. All tables use UUID primary keys. The schema below maps 
+directly to Prisma model definitions.  
+3.1  users  
+3.2  seeker_profiles  
+3.3  resumes  
+3.4  jobs  
+3.5  applications  
+3.6  ats_results  
+3.7  recommendations  
+3.8  employer_profiles  
+users table  
+Column  Type  Notes  
+id UUID  PRIMARY KEY, default gen_random_uuid()  
+email  VARCHAR(255)  UNIQUE NOT NULL  
+password_hash  TEXT  nullable (null if Google OAuth)  
+full_name  VARCHAR(255)  NOT NULL  
+role ENUM('seeker','employer')  NOT NULL DEFAULT 'seeker'  
+avatar_url  TEXT  nullable  
+google_id  TEXT  nullable, UNIQUE  
+email_verified  BOOLEAN  DEFAULT false  
+created_at  TIMESTAMPTZ  DEFAULT NOW()  
+updated_at  TIMESTAMPTZ  DEFAULT NOW()  
+ 
+seeker_profiles table  
+Column  Type  Notes  
+id UUID  PRIMARY KEY  
+user_id  UUID  FK → users.id, CASCADE DELETE  
+headline  VARCHAR(255)  e.g. 'Full Stack Developer'  
+summary  TEXT  nullable  
+location  VARCHAR(255)  nullable  
+preferred_location  VARCHAR(255)  nullable  
+experience_years  INTEGER  nullable  
+skills  TEXT[]  PostgreSQL array of skill strings  
+education  JSONB  array of {degree, institution, year}  
+experience  JSONB  array of {title, company, start, end, desc}  
+linkedin_url  TEXT  nullable  github_url  TEXT  nullable  
+portfolio_url  TEXT  nullable  
+ 
+resumes table  
+Column  Type  Notes  
+id UUID  PRIMARY KEY  
+user_id  UUID  FK → users.id  
+file_path  TEXT  local disk path or URL  
+original_filename  TEXT   
+parsed_skills  TEXT[]  extracted by AI parser  
+parsed_experience  JSONB  structured experience data  
+parsed_education  JSONB  structured education data  
+parsed_keywords  TEXT[]  NLP-extracted keywords  
+embedding_vector  TEXT  JSON -stringified float array (384 -dim) 
+is_primary  BOOLEAN  DEFAULT false — active resume  
+created_at  TIMESTAMPTZ  DEFAULT NOW()  
+ 
+jobs table  
+Column  Type  Notes  
+id UUID  PRIMARY KEY  
+external_id  TEXT  ID from source API, UNIQUE  
+source  VARCHAR(50)  'adzuna'|'jsearch'|'remotive'|'manual'  
+title VARCHAR(255)  NOT NULL  
+company  VARCHAR(255)  NOT NULL  
+location  VARCHAR(255)  nullable  
+is_remote  BOOLEAN  DEFAULT false  
+job_type  VARCHAR(50)  'full-time'|'part -time'|'internship'|'contract'  
+salary_min  INTEGER  nullable  
+salary_max  INTEGER  nullable  
+salary_currency  VARCHAR(10)  DEFAULT 'INR'  
+description  TEXT  full JD text  
+required_skills  TEXT[]  parsed from JD  
+experience_required  VARCHAR(100)  e.g. '2 -4 years'  
+apply_url  TEXT  external application link  
+embedding_vector  TEXT  JSON -stringified float array  
+posted_at  TIMESTAMPTZ   
+fetched_at  TIMESTAMPTZ  DEFAULT NOW()  
+expires_at  TIMESTAMPTZ  nullable  
+ 
+applications table  
+Column  Type  Notes  
+id UUID  PRIMARY KEY  
+user_id  UUID  FK → users.id  
+job_id  UUID  FK → jobs.id  
+resume_id  UUID  FK → resumes.id  
+status  ENUM  'applied'|'viewed'|'shortlisted'|'rejected'|'hired
+' 
+ats_score  DECIMAL(5,2)  ATS score at time of apply  
+match_score  DECIMAL(5,2)  similarity score 0 –100 
+cover_letter  TEXT  nullable  applied_at  TIMESTAMPTZ  DEFAULT NOW()  
+updated_at  TIMESTAMPTZ  DEFAULT NOW()  
+ 
+ats_results table  
+Column  Type  Notes  
+id UUID  PRIMARY KEY  
+user_id  UUID  FK → users.id  
+resume_id  UUID  FK → resumes.id  
+job_id  UUID  FK → jobs.id, nullable  
+jd_text  TEXT  raw job description pasted  
+overall_score  DECIMAL(5,2)  0–100 
+keyword_score  DECIMAL(5,2)   
+skill_score  DECIMAL(5,2)   
+experience_score  DECIMAL(5,2)   
+format_score  DECIMAL(5,2)   
+missing_keywords  TEXT[]   
+suggestions  JSONB  array of suggestion strings  
+created_at  TIMESTAMPTZ  DEFAULT NOW()  
+ 
+recommendations table  
+Column  Type  Notes  
+id UUID  PRIMARY KEY  
+user_id  UUID  FK → users.id  
+job_id  UUID  FK → jobs.id  
+match_score  DECIMAL(5,2)  cosine similarity × 100  
+skill_overlap  TEXT[]  matched skills  
+generated_at  TIMESTAMPTZ  DEFAULT NOW()  
+ 
+employer_profiles table  
+Column  Type  Notes  
+id UUID  PRIMARY KEY  
+user_id  UUID  FK → users.id  
+company_name  VARCHAR(255)  NOT NULL  
+company_size  VARCHAR(50)  '1-10'|'11 -50'|'51 -200'|'200+'  
+industry  VARCHAR(100)  nullable  
+website  TEXT  nullable  
+description  TEXT  nullable  
+logo_url  TEXT  nullable  
+ 
+Prisma Schema Snippet  
+⚠ NOTE: Copy this into schema.prisma and run: npx prisma migrate dev --name init  
+generator client {  
+  provider = "prisma -client-js" 
+} 
+  datasource db {  
+  provider = "postgresql"  
+  url      = env("DATABASE_URL")  
+} 
+  
+model User {  
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid  
+  email         String   @unique  
+  passwordHash  String?  
+  fullName      String  
+  role          Role     @default(SEEKER)  
+  createdAt     DateTime @default(now())  
+  resumes       Resume[]  
+  applications  Application[]  
+  seekerProfile SeekerProfile?  
+} 
+  
+enum Role { SEEKER EMPLOYER }  
+  4. System Architecture  
+4.1  Component Overview  
+The platform is split into three independently deployed services that communicate over HTTP:  
+• Frontend (React + Vite) Port 5173 in dev, Vercel in prod. Communicates only with the Node.js 
+backend via REST APIs. Never calls the Python AI service directly.  
+• Backend API (Node.js + Express) Port 4000. Handles auth, business logic, database queries via 
+Prisma, file uploads, and proxies requests to the Python AI service.  
+• AI Microservice (Python + FastAPI) Port 8000. Stateless service — receives resume text or job 
+description, runs NLP, returns JSON. No database access.  
+• PostgreSQL Database Port 5432. Single database for all data. Accessed only by Node.js backend 
+via Prisma. Connection pooling via pgBouncer in production.  
+• File Storage (local disk / Supabase Storage) Resumes stored locally in /uploads in development. In 
+production, use Supabase Storage free tier (1 GB free).  
+• Job Aggregator (Node.js cron) A cron job inside the Node.js service that runs every 6 hours, calls 
+external job APIs, deduplicates, stores results in PostgreSQL.  
+4.2  Communication Map  
+Browser → HTTPS → Node.js API (port 4000)  
+Node.js → HTTP POST → Python AI Service (port 8000)  
+Node.js → Prisma → PostgreSQL (port 5432)  
+Node.js cron → Adzuna/JSearch/Remotive → PostgreSQL  
+Python AI → no database access (stateless)  
+4.3  Request Flow: Resume Upload + AI Parse  
+• Step 1: User selects PDF → React sends multipart/form -data to POST /api/resume/upload  
+• Step 2: Node.js saves file to /uploads, creates resume record in PostgreSQL  
+• Step 3: Node.js reads file content, sends raw text to POST http://ai:8000/parse -resume  
+• Step 4: Python extracts: name, skills[], experience[], education[], keywords[]  
+• Step 5: Node.js updates resume record with parsed fields + generates embedding vector  
+• Step 6: Response returns parsed data to frontend — displayed on profile page  
+4.4  Request Flow: ATS Score  
+• Step 1: User pastes job description text into ATS analyzer page  
+• Step 2: React sends POST /api/ats/score with { resumeId, jdText }  
+• Step 3: Node.js fetches resume text from DB, calls POST http://ai:8000/ats -score  
+• Step 4: Python computes: keyword match, skill match, experience match, format check  
+• Step 5: Python returns: overallScore, breakdown, missingKeywords, suggestions[]  
+• Step 6: Node.js saves result to ats_results table, returns to frontend  
+• Step 7: Frontend displays score gauge + suggestions list  4.5  Request Flow: Job Recommendations  
+• Step 1: User visits /recommendations page — React calls GET /api/recommendations  
+• Step 2: Node.js fetches user's primary resume embedding vector from DB  
+• Step 3: Node.js calls POST http://ai:8000/recommend with { resumeVector, jobVectors[] }  
+• Step 4: Python runs cosine similarity, returns top -N job IDs with scores  
+• Step 5: Node.js saves results to recommendations table (TTL: 24 hours)  
+• Step 6: Frontend displays ranked job cards with match percentage badges  
+  5. Backend API Endpoints (Node.js + Express)  
+⚠ NOTE: All protected routes require Authorization: Bearer <JWT> header  
+Auth Routes  
+Method  Route  Auth  Description  
+POST  /api/auth/register  Public  Register with email + 
+password  
+POST  /api/auth/login  Public  Login, returns JWT token  
+POST  /api/auth/google  Public  Google OAuth login / 
+register  
+POST  /api/auth/refresh  JWT  Refresh access token  
+POST  /api/auth/logout  JWT  Invalidate refresh token  
+GET  /api/auth/me  JWT  Get current user profile  
+ 
+Resume Routes  
+Method  Route  Auth  Description  
+POST  /api/resume/upload  JWT  Upload PDF/DOC, triggers 
+AI parse  
+GET  /api/resume/my  JWT  List user's resumes  
+GET  /api/resume/:id  JWT  Get single resume + parsed 
+data 
+DELETE  /api/resume/:id  JWT  Delete a resume  
+POST  /api/resume/:id/set -primary  JWT  Mark as primary resume  
+ 
+Job Routes  
+Method  Route  Auth  Description  
+GET  /api/jobs  Public  List jobs — supports filters  
+GET  /api/jobs/:id  Public  Get single job details  
+GET  /api/jobs/search  Public  Search: 
+?q=&location=&remote=&ty
+pe= 
+POST  /api/jobs  JWT (employer)  Post a manual job  
+PUT /api/jobs/:id  JWT (employer)  Update own job post  
+DELETE  /api/jobs/:id  JWT (employer)  Delete own job post  
+ 
+AI / ATS Routes  
+Method  Route  Auth  Description  
+POST  /api/ats/score  JWT  Body: {resumeId, jdText} → 
+ATS result  
+GET  /api/ats/history  JWT  Past ATS score results  
+GET  /api/recommendations  JWT  Get AI job 
+recommendations  
+POST  /api/recommendations/refresh  JWT  Force -regenerate 
+recommendations  
+ 
+Application Routes  Method  Route  Auth  Description  
+POST  /api/applications  JWT  Apply to a job  
+GET  /api/applications/my  JWT  User's applications + 
+statuses  
+GET  /api/applications/job/:jobId  JWT (employer)  Applicants for a job  
+PATCH  /api/applications/:id/status  JWT (employer)  Update applicant status  
+ 
+Profile Routes  
+Method  Route  Auth  Description  
+GET  /api/profile  JWT  Get own full profile  
+PUT /api/profile  JWT  Update profile fields  
+POST  /api/profile/avatar  JWT  Upload avatar image  
+GET  /api/profile/:userId  Public  View public profile  
+ 
+  6. AI / Python Microservice Design  
+Built with FastAPI. Runs independently on port 8000. Node.js calls it via HTTP. All libraries are free and 
+run locally — no OpenAI or paid API required.  
+6.1  Python Libraries (all free / open -source)  
+• fastapi Web framework for the microservice API  
+• uvicorn ASGI server to run FastAPI  
+• spacy + en_core_web_sm NER for name, org, date extraction from resumes  
+• PyMuPDF (fitz) Fast PDF text extraction  
+• python -docx DOC/DOCX text extraction  
+• sentence -transformers BERT -based embeddings (all -MiniLM -L6-v2 model, 80 MB)  
+• scikit -learn TF-IDF vectorizer, cosine similarity  
+• pandas Data manipulation  
+• pyresparser Resume -specific parser (extracts skills from resume)  
+• nltk Stopword removal, tokenization  
+6.2  Endpoints (Python FastAPI)  
+Method  Route  Auth  Description  
+POST  /parse-resume  Internal  Body: {text: str} → parsed 
+JSON  
+POST  /ats-score  Internal  Body: {resumeText, jdText} 
+→ score JSON  
+POST  /recommend  Internal  Body: {resumeVector, 
+jobVectors[]} → ranked IDs  
+POST  /generate -embedding  Internal  Body: {text: str} → vector 
+float[]  
+GET  /health  Internal  Health check for Node.js  
+ 
+6.3  Resume Parser Logic  
+The /parse -resume endpoint processes raw text extracted from a PDF and returns structured JSON:  
+Input:  { text: 'John Doe \nSkills: Python, React... \nExperience: ...' }  
+Output: {  
+  name: 'John Doe',  
+  email: 'john@email.com',  
+  phone: '+91 -9876543210',  
+  skills: ['Python', 'React', 'PostgreSQL'],  
+  experience: [{title, company, duration, description}],  
+  education: [{degree, institution, year}],  
+  keywords: ['REST API', 'agile', 'microservices'],  
+  embedding: [0.12, -0.34, ...] // 384 -dim float array  
+} 
+6.4  ATS Scoring Algorithm  The ATS score is a weighted sum of four component scores:  
+Component  Weight  Calculation  
+Keyword score  40% TF-IDF on JD keywords — what % appear in 
+resume  
+Skill score  30% Direct set intersection: resume_skills ∩ jd_skills  
+Experience score  20% Regex -extracted years vs JD required years  
+Format score  10% Checks: has sections, proper dates, measurable 
+achievements  
+ 
+6.5  Job Recommendation Algorithm  
+Uses cosine similarity between resume embedding and job description embeddings:  
+• 1. When a resume is uploaded, generate a 384 -dim sentence -transformer embedding → store in 
+resumes.embedding_vector  
+• 2. When a job is added to DB, generate its embedding from title + description → store in 
+jobs.embedding_vector  
+• 3. At recommendation time: load resume vector, load all active job vectors from DB  
+• 4. Compute cosine similarity for each job: score = dot(resume_vec, job_vec) / (|resume_vec| × 
+|job_vec|)  
+• 5. Multiply by 100, filter score > 40, sort descending, return top 20  
+• 6. Cache in recommendations table with 24 -hour TTL to avoid recomputing every request  
+  7. Frontend Pages & Components  
+Route  Page  Key Content  
+/ Landing page  Hero + search bar + featured jobs + AI feature 
+preview  
+/login  Login  Email/password form + Google OAuth button  
+/register  Register  Role selection (seeker/employer) + form  
+/dashboard  Dashboard  ATS score widget, recommended jobs, recent 
+applications  
+/jobs  Job search  Filter panel + infinite scroll job cards + map 
+view 
+/jobs/:id  Job details  Full JD + match score + apply button + similar 
+jobs 
+/resume  Resume manager  Upload, list, set primary, view parsed data  
+/ats  ATS analyzer  Paste JD → upload or select resume → score 
++ suggestions  
+/recommendations  AI matches  Ranked job list with match % + skill overlap 
+badges  
+/profile  Seeker profile  Edit skills, experience, education, preferences  
+/employer/post -job Post job  Form: title, JD, skills, salary, type, location  
+/employer/applications  Manage apps  Per-job applicant table + AI ranking + status 
+update  
+/employer/dashboard  Employer dash  Active jobs, total applicants, hire funnel  
+ 
+7.1  Key React Components  
+• JobCard Displays title, company, location, salary range, match %, and apply/save buttons  
+• ATSGauge SVG circular gauge showing ATS score (0 -100) with color: red/orange/green  
+• ResumeUploader Drag -and-drop file input with progress bar and parsed results panel  
+• SkillBadges Renders skills as colored tags; red = missing from JD, green = matched  
+• JobFilters Left-panel filter form: role, location, salary range, remote toggle, job type  
+• ApplicationTracker Timeline showing application status changes per company  
+• MatchScoreBadge Small colored badge showing % match (green ≥ 75, amber ≥ 50, red < 50)  
+• SuggestionList Numbered list of AI improvement suggestions from ATS analysis  
+  8. Authentication Flow  
+Uses JWT (JSON Web Tokens) with short -lived access tokens and long -lived refresh tokens. Google 
+OAuth handled via Passport.js strategy.  
+8.1  Email/Password Auth  
+• Register: hash password with bcrypt (10 rounds) → save to users.password_hash  
+• Login: compare bcrypt hash → generate accessToken (15 min) + refreshToken (7 days)  
+• Store refreshToken in httpOnly cookie (not localStorage — XSS protection)  
+• Every API request: validate JWT in Authorization header via passport -jwt middleware  
+• Token refresh: POST /api/auth/refresh with cookie → returns new accessToken  
+8.2  Google OAuth Flow  
+• Frontend opens: GET /api/auth/google (redirects to Google consent screen)  
+• Google redirects back to: /api/auth/google/callback with auth code  
+• Passport.js exchanges code for profile, finds or creates user record  
+• Server issues JWT tokens same as email auth, redirects to /dashboard  
+8.3  Environment Variables for Auth  
+JWT_ACCESS_SECRET=<random 64 char hex>  
+JWT_REFRESH_SECRET=<different random 64 char hex>  
+GOOGLE_CLIENT_ID=<from Google Cloud Console>  
+GOOGLE_CLIENT_SECRET=<from Google Cloud Console>  
+GOOGLE_CALLBACK_URL=http://localhost:4000/api/auth/google/callback  
+  9. Job Aggregation Pipeline  
+A cron job inside the Node.js service fetches jobs from multiple free APIs every 6 hours and stores 
+deduplicated results in the jobs table.  
+9.1  Aggregation Strategy  
+• Use node -cron to schedule: 0 */6 * * * (every 6 hours)  
+• Fetch from each source in parallel using Promise.allSettled()  
+• Deduplicate by external_id + source before inserting  
+• Generate BERT embedding for each new job via Python AI service  
+• Mark expired jobs (expires_at < NOW()) as inactive  
+9.2  Free Job API Sources  
+API Free Limit  Sign -up URL  Env Var Name  Notes  
+JSearch 
+(RapidAPI)  500 req/month  rapidapi.com → search 'JSearch'  RAPIDAPI_KEY  LinkedIn/Indeed 
+aggregator — best 
+source  
+Adzuna  250 req/day  developer.adzuna.com  ADZUNA_APP_ID + 
+ADZUNA_API_KEY  Strong India 
+coverage  
+Remotive  Unlimited  remotive.com/api  No key needed  Remote jobs only  
+Arbeitnow  Unlimited  arbeitnow.com/api  No key needed  EU + remote jobs  
+The Muse  Unlimited  themuseworks.com/pages/developer  No key needed  Company culture + 
+jobs 
+ 
+9.3  Sample Aggregator Code Pattern  
+// src/jobs/aggregator.js  
+const cron = require('node -cron');  
+  
+cron.schedule('0 */6 * * *', async () => {  
+  const sources = [fetchFromJSearch, fetchFromAdzuna,  
+                   fetchFromRemotive, fetchFromArbeitnow];  
+  const results = await Promise.allSettled(sources.map(fn => fn()));  
+  for (const result of results) {  
+    if (result.status === 'fulfilled') {  
+      await upsertJobs(result.value); // dedup by external_id  
+    } 
+  } 
+  console.log('Job aggregation complete');  
+}); 
+  10. All Free APIs — Keys & Setup  
+10.1  Get Your API Keys  
+JSearch API  
+• Sign up: URL: rapidapi.com/letscrape -6bRBa3QguO5/api/jsearch  
+• Steps: Sign up at RapidAPI → subscribe to JSearch → copy X -RapidAPI -Key from dashboard  
+• Env var: RAPIDAPI_KEY  
+Adzuna API  
+• Sign up: URL: developer.adzuna.com  
+• Steps: Register → Create App → get App ID + API Key  
+• Env var: ADZUNA_APP_ID, ADZUNA_API_KEY  
+Google OAuth  
+• Sign up: URL: console.cloud.google.com  
+• Steps: New Project → Credentials → OAuth 2.0 Client ID → Web Application type  
+• Env var: GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET  
+Supabase (DB + Storage)  
+• Sign up: URL: supabase.com  
+• Steps: New Project → Settings → Database → copy connection string  
+• Env var: DATABASE_URL, SUPABASE_STORAGE_URL  
+Remotive API  
+• Sign up: URL: remotive.com/api  
+• Steps: No key needed — direct GET requests  
+• Env var: None  
+Arbeitnow API  
+• Sign up: URL: arbeitnow.com/api  
+• Steps: No key needed — direct GET requests  
+• Env var: None  
+The Muse API  
+• Sign up: URL: themuseworks.com/pages/developer  
+• Steps: Register → get API key (optional, higher limits)  
+• Env var: MUSE_API_KEY  
+10.2  Complete .env File Template  ⚠ NOTE: Create this file as .env in your backend root. Never commit it to Git.  
+# Database  
+DATABASE_URL=postgresql://user:password@localhost:5432/jobplatform  
+  
+# JWT  
+JWT_ACCESS_SECRET=your_64_char_random_secret_here  
+JWT_REFRESH_SECRET=another_64_char_random_secret_here  
+JWT_ACCESS_EXPIRES=15m  
+JWT_REFRESH_EXPIRES=7d  
+  
+# Google OAuth  
+GOOGLE_CLIENT_ID=your_google_client_id.apps.googleusercontent.com  
+GOOGLE_CLIENT_SECRET=your_google_client_secret  
+GOOGLE_CALLBACK_URL=http://localhost:4000/api/auth/google/callback  
+  
+# Job APIs  
+RAPIDAPI_KEY=your_rapidapi_key  
+ADZUNA_APP_ID=your_adzuna_app_id  
+ADZUNA_API_KEY=your_adzuna_key  
+MUSE_API_KEY=your_muse_key  
+  
+# AI Service  
+AI_SERVICE_URL=http://localhost:8000  
+  
+# File Storage  
+UPLOAD_DIR=./uploads  
+MAX_FILE_SIZE_MB=10  
+  
+# Server  
+PORT=4000  
+CLIENT_URL=http://localhost:5173  
+NODE_ENV=development  
+  11. Developer Setup & Environment  
+11.1  Prerequisites  
+• Node.js 20+ (nodejs.org)  
+• Python 3.10+ (python.org)  
+• PostgreSQL 16 (postgresql.org/download)  
+• Git 
+11.2  Backend Setup (Node.js)  
+git clone <repo> && cd backend  
+npm install  
+cp .env.example .env  # fill in your values  
+npx prisma generate  
+npx prisma migrate dev --name init  
+npm run dev  # starts on port 4000  
+11.3  AI Service Setup (Python)  
+cd ai-service  
+python -m venv venv  
+source venv/bin/activate   # Windows: venv \Scripts\activate  
+pip install fastapi uvicorn spacy PyMuPDF sentence -transformers  
+pip install scikit -learn pandas pyresparser nltk python -docx  
+python -m spacy download en_core_web_sm  
+python -m nltk.downloader stopwords  
+uvicorn main:app --port 8000 --reload  
+11.4  Frontend Setup (React + Vite)  
+cd frontend  
+npm install  
+# Set VITE_API_URL=http://localhost:4000 in .env.local  
+npm run dev  # starts on port 5173  
+11.5  First -Time Model Download  
+⚠ NOTE: The sentence -transformers model (all -MiniLM -L6-v2) downloads ~80 MB on first run. It caches locally 
+in ~/.cache/huggingface.  
+# In Python, first run will auto -download:  
+from sentence_transformers import SentenceTransformer  
+model = SentenceTransformer('all -MiniLM-L6-v2')  # downloads on first run  
+  12. Free Deployment Strategy  
+Service  Platform  URL  Free Tier Details  
+Frontend (React)  Vercel  vercel.com  Free — auto-deploy from GitHub, 
+custom domain  
+Backend (Node.js)  Render.com  render.com  Free tier: 512 MB RAM, sleeps 
+after 15 min inactivity  
+AI Service (Python)  Render.com  render.com  Free tier — deploy as separate 
+web service  
+PostgreSQL  Supabase  supabase.com  Free: 500 MB, 2 GB 
+bandwidth/month  
+File Storage  Supabase Storage  supabase.com/storage  Free: 1 GB storage  
+Cron Jobs  Render Cron Jobs  render.com  Free — schedule job aggregation  
+ 
+⚠ NOTE: Render free tier spins down after 15 min. For production, upgrade to $7/month or use Railway.app 
+free hobby plan.  
+  13. AI Prompts for Building Features  
+Use these prompts with any AI coding assistant (ChatGPT, Claude, Copilot) to build each feature. Paste 
+the relevant prompt along with your current codebase context.  
+13.1  Backend Prompts (Node.js)  
+Prompt: Setup Express + Prisma + PostgreSQL  
+Build a Node.js Express app with the following setup:  
+- TypeScript (or plain JS with JSDoc)  
+- Prisma ORM connected to PostgreSQL  
+- Folder structure: src/routes, src/controllers, src/middleware, src/services  
+- CORS configured for http://localhost:5173  
+- Express JSON body parser + cookie -parser 
+- .env config loader using dotenv  
+- Centralized error handler middleware  
+Include a health check route GET /health that returns {status: 'ok', db: 'connected'}  
+Prompt: JWT Authentication System  
+Build a complete JWT auth system for an Express app using passport -jwt and bcrypt:  
+- POST /api/auth/register — hash password, create user in DB, return tokens  
+- POST /api/auth/login — compare hash, return accessToken (15min) + refreshToken (7d) in 
+httpOnly cookie  
+- POST /api/auth/refresh — validate refresh token cookie, issue new access token  
+- POST /api/auth/logout — clear refresh cookie  
+- GET /api/auth/me — return current user profile (protected)  
+- Passport JWT strategy middleware to protect routes  
+User table: id (UUID), email, passwordHash, fullName, role ('seeker'|'employer')  
+Prompt: Resume Upload + PDF Text Extraction  
+Build an Express route POST /api/resume/upload that:  
+1. Accepts a PDF/DOC file via multipart/form -data using Multer  
+2. Saves the file to ./uploads/ with a UUID filename  
+3. Creates a resume record in PostgreSQL (user_id, file_path, original_filename)  
+4. Reads the file, sends the text to POST http://localhost:8000/parse -resume 
+5. Updates the resume record with parsed skills[], experience (JSONB), education (JSONB), 
+keywords[]  
+6. Also calls POST http://localhost:8000/generate -embedding to get vector  
+7. Saves embedding as TEXT (JSON.stringify) in resumes.embedding_vector  
+8. Returns the complete resume record to the client  
+Handle errors: file too large (>10MB), wrong file type, AI service down  
+Prompt: Job Aggregation Cron  
+Build a Node.js cron job using node -cron that runs every 6 hours:  
+1. Fetch jobs from Adzuna API: 
+https://api.adzuna.com/v1/api/jobs/in/search/1?app_id=X&app_key=Y&results_per_page=50  
+2. Fetch jobs from Remotive: https://remotive.com/api/remote -jobs?limit=50  
+3. Fetch jobs from JSearch RapidAPI (if key available)  
+4. Normalize all results to the same schema: {externalId, source, title, company, location, 
+isRemote, description, requiredSkills, applyUrl, postedAt}  
+5. Upsert into jobs table — skip if external_id + source already exists  
+6. For new jobs: call AI service to generate embedding, store it  
+Use Promise.allSettled so one failing source doesn't break others. Log results.  Prompt: ATS Score API Route  
+Build POST /api/ats/score in Express:  
+Body: { resumeId: string, jdText: string }  
+Steps: 
+1. Validate JWT, get userId from token  
+2. Fetch resume from DB by resumeId (verify it belongs to userId)  
+3. Call POST http://localhost:8000/ats -score with { resumeText, jdText }  
+4. AI service returns { overallScore, keywordScore, skillScore, experienceScore, formatScore, 
+missingKeywords[], suggestions[] }  
+5. Save result to ats_results table  
+6. Return full ATS result to client  
+Error cases: resume not found, AI service error (503 with message)  
+13.2  Python AI Service Prompts  
+Prompt: FastAPI App Setup  
+Build a Python FastAPI app for an AI job platform microservice:  
+- main.py with CORS configured for http://localhost:4000  
+- Routes: /parse -resume, /ats -score, /recommend, /generate -embedding, /health  
+- Global error handler returning {error: str} on exceptions  
+- Load sentence -transformer model once at startup: SentenceTransformer('all -MiniLM-L6-v2') 
+- Load spacy model once: nlp = spacy.load('en_core_web_sm')  
+- Use Pydantic models for all request/response bodies  
+Return format: always JSON, HTTP 200 on success, HTTP 500 on error  
+Prompt: Resume Parser Endpoint  
+Build POST /parse -resume in FastAPI:  
+Input: { text: str }  # raw text extracted from PDF  
+Use spaCy NER to extract: PERSON (name), ORG (companies), DATE (dates)  
+Use regex to extract: email, phone number  
+Use pyresparser or keyword matching to extract skills from a predefined skills list  
+Parse sections by looking for headers: EXPERIENCE, EDUCATION, SKILLS, PROJECTS  
+Generate 384 -dim embedding using sentence -transformers: model.encode(text).tolist()  
+Return: 
+{ name, email, phone, skills: str[], experience: list[dict], education: list[dict],  
+  keywords: str[], embedding: list[float] }  
+Prompt: ATS Scorer Endpoint  
+Build POST /ats -score in FastAPI:  
+Input: { resumeText: str, jdText: str }  
+ 
+Implement 4 scoring components:  
+ 
+1. Keyword Score (40%): Use TF -IDF vectorizer on jdText to get top 20 keywords.  
+   Count how many appear in resumeText. Score = matched/total * 100  
+ 
+2. Skill Score (30%): Extract skills from both texts using a 200 -item tech skills list.  
+   Score = len(resume_skills & jd_skills) / len(jd_skills) * 100  
+ 
+3. Experience Score (20%): Use regex to find years of experience in JD (e.g. '3+ years').  
+   Find years in resume. Score = min(resume_years/required_years, 1) * 100  
+ 
+4. Format Score (10%): Check: has quantified achievements (regex for numbers+%/$ patterns),  
+   has action verbs (led, built, improved), proper section headers present.  
+   Score = checks_passed/total_checks * 100  
+ Overall = 0.4*kw + 0.3*skill + 0.2*exp + 0.1*fmt  
+Missing keywords = jd_keywords not in resume  
+Suggestions = list of specific improvement tips based on missing elements  
+Prompt: Job Recommendation Endpoint  
+Build POST /recommend in FastAPI:  
+Input: { resumeVector: list[float], jobVectors: list[{id: str, vector: list[float]}] }  
+ 
+Use sklearn cosine_similarity:  
+from sklearn.metrics.pairwise import cosine_similarity  
+import numpy as np  
+ 
+1. Convert resumeVector to np.array, reshape to (1, 384)  
+2. Stack all job vectors into matrix (n_jobs, 384)  
+3. Compute cosine_similarity(resume_matrix, job_matrix) — returns (1, n_jobs) array  
+4. Multiply scores by 100, zip with job IDs  
+5. Filter where score > 40, sort descending, take top 20  
+Return: { recommendations: [{jobId: str, score: float}] }  
+13.3  Frontend Prompts (React)  
+Prompt: ATS Score Dashboard Component  
+Build a React component ATSDashboard that:  
+- Has a textarea for pasting a job description  
+- Has a dropdown to select from user's saved resumes (fetch from /api/resume/my)  
+- On submit: POST to /api/ats/score, show loading spinner  
+- Displays result:  
+  * Circular SVG gauge showing overall score (0 -100) with color: <50 red, 50 -75 amber, >75 
+green 
+  * Four sub -score bars (keyword, skill, experience, format) with percentages  
+  * Missing keywords as red chip badges  
+  * Suggestions as numbered list with icons  
+Use Tailwind CSS. The component should be fully responsive.  
+Stack: React 18, Axios, Zustand for auth state  
+Prompt: Job Search Page with Filters  
+Build a React page /jobs with:  
+LEFT PANEL (filters):  
+- Text search input (debounced 300ms)  
+- Location input with 'Remote only' toggle  
+- Job type checkboxes: Full -time, Part -time, Internship, Contract  
+- Salary range slider (0 to 50 LPA)  
+- Experience level: Fresher, 1 -3yr, 3-5yr, 5+yr  
+ 
+RIGHT PANEL (results):  
+- Infinite scroll job cards (load 20 at a time)  
+- Each card: title, company, location, salary, match % badge (if logged in), posted date  
+- Skeleton loading state  
+- Empty state with illustration  
+ 
+API: GET /api/jobs?q=&location=&remote=&type=&minSalary=&maxSalary=&page=&limit=20  
+Use URLSearchParams to sync filters with URL query string  
+  14. Complete Folder Structure  
+14.1  Backend (Node.js)  
+backend/  
+├── src/  
+│   ├── routes/  
+│   │   ├── auth.routes.js  
+│   │   ├── resume.routes.js  
+│   │   ├── job.routes.js  
+│   │   ├── ats.routes.js  
+│   │   ├── application.routes.js  
+│   │   └── profile.routes.js  
+│   ├── controllers/  
+│   │   ├── auth.controller.js  
+│   │   ├── resume.controller.js  
+│   │   ├── job.controller.js  
+│   │   ├── ats.controller.js  
+│   │   └── application.controller.js  
+│   ├── services/  
+│   │   ├── ai.service.js        # calls Python microservice  
+│   │   ├── job.aggregator.js    # cron job fetching external APIs  
+│   │   └── email.service.js     # nodemailer  
+│   ├── middleware/  
+│   │   ├── auth.middleware.js   # JWT validation  
+│   │   ├── upload.middleware.js # multer config  
+│   │   └── error.middleware.js  # global error handler  
+│   ├── prisma/  
+│   │   └── schema.prisma  
+│   └── app.js  
+├── uploads/                     # resume files (gitignored)  
+├── .env  
+├── .env.example  
+└── package.json  
+14.2  AI Service (Python)  
+ai-service/  
+├── main.py                     # FastAPI app entry point  
+├── routers/  
+│   ├── parse_resume.py  
+│   ├── ats_score.py  
+│   ├── recommend.py  
+│   └── embedding.py  
+├── utils/  
+│   ├── pdf_extractor.py        # PyMuPDF text extraction  
+│   ├── skills_list.py          # 200+ tech/soft skills list  │   └── text_cleaner.py         # normalize text  
+├── models/  
+│   └── schemas.py              # Pydantic request/response models  
+├── requirements.txt  
+└── .env  
+14.3  Frontend (React + Vite)  
+frontend/  
+├── src/  
+│   ├── pages/  
+│   │   ├── Landing.jsx  
+│   │   ├── Login.jsx  
+│   │   ├── Register.jsx  
+│   │   ├── Dashboard.jsx  
+│   │   ├── Jobs.jsx  
+│   │   ├── JobDetail.jsx  
+│   │   ├── ResumeManager.jsx  
+│   │   ├── ATSAnalyzer.jsx  
+│   │   ├── Recommendations.jsx  
+│   │   ├── Profile.jsx  
+│   │   └── employer/  
+│   │       ├── PostJob.jsx  
+│   │       ├── Applications.jsx  
+│   │       └── EmployerDash.jsx  
+│   ├── components/  
+│   │   ├── JobCard.jsx  
+│   │   ├── ATSGauge.jsx  
+│   │   ├── MatchScoreBadge.jsx  
+│   │   ├── SkillBadges.jsx  
+│   │   ├── ResumeUploader.jsx  
+│   │   ├── JobFilters.jsx  
+│   │   └── Navbar.jsx  
+│   ├── store/  
+│   │   └── authStore.js        # Zustand auth state  
+│   ├── api/  
+│   │   └── axios.js            # Axios instance + interceptors  
+│   └── main.jsx  
+├── .env.local  
+└── package.json  
+  Quick Start Summary  
+Follow these steps in order to get a working local dev environment:  
+• 1. Install PostgreSQL, Node.js 20+, Python 3.10+  
+• 2. Clone repo, run npm install in backend/ and frontend/  
+• 3. Create Supabase project OR run local PostgreSQL — set DATABASE_URL in .env  
+• 4. Sign up for JSearch (RapidAPI) and Adzuna — add keys to .env  
+• 5. Set up Google OAuth in Google Cloud Console — add GOOGLE_CLIENT_ID and SECRET  
+• 6. Run: npx prisma migrate dev --name init (creates all tables)  
+• 7. Set up Python venv in ai -service/, install requirements.txt  
+• 8. Start all three services: npm run dev (backend), uvicorn main:app (AI), npm run dev (frontend)  
+• 9. Upload a resume at /resume — if AI service returns parsed data, the stack is working  
+• 10. Paste a job description at /ats to verify the ATS scorer works end -to-end 
+All services are free. Total cost to run this project: $0  
